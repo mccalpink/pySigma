@@ -6,7 +6,11 @@ from typing import Any, Iterable, Self
 from sigma.collection import SigmaCollection
 from sigma.correlations import SigmaCorrelationRule, SigmaExtendedCorrelationCondition
 from sigma.matching.compiler import MatchCompiler
-from sigma.matching.correlation_matcher import SigmaCorrelationRuleMatcher
+from sigma.matching.correlation_matcher import (
+    SigmaCorrelationRuleMatcher,
+    reference_key,
+    rule_keys,
+)
 from sigma.matching.event import Event, EventLogSource
 from sigma.matching.match import SigmaMatch
 from sigma.matching.rule_matcher import SigmaRuleMatcher
@@ -47,7 +51,7 @@ class SigmaMatcher:
             defaultdict(list)
         )
         self._all_rule_matchers: list[SigmaRuleMatcher] = []
-        # Map rule name -> list of correlation matchers that reference it
+        # Map rule name or id -> list of correlation matchers that reference it
         self._correlation_map: dict[str, list[SigmaCorrelationRuleMatcher]] = defaultdict(list)
         self._correlation_matchers: list[SigmaCorrelationRuleMatcher] = []
 
@@ -68,12 +72,13 @@ class SigmaMatcher:
                     max_events_per_match=max_events_per_match,
                 )
                 self._correlation_matchers.append(cm)
+                references: list[str] = []
                 if rule.rules:
-                    for ref in rule.rules:
-                        self._correlation_map[ref.reference].append(cm)
+                    references = [ref.reference for ref in rule.rules]
                 elif isinstance(rule.condition, SigmaExtendedCorrelationCondition):
-                    for name in rule.condition.get_referenced_rules():
-                        self._correlation_map[name].append(cm)
+                    references = rule.condition.get_referenced_rules()
+                for reference in dict.fromkeys(reference_key(r) for r in references):
+                    self._correlation_map[reference].append(cm)
 
     @property
     def rule_matchers(self) -> list[SigmaRuleMatcher]:
@@ -93,10 +98,14 @@ class SigmaMatcher:
         # Route matches to correlation matchers
         correlation_matches: list[SigmaMatch] = []
         for m in matches:
-            rule_name = getattr(m.rule, "name", None)
-            if rule_name and rule_name in self._correlation_map:
-                for cm in self._correlation_map[rule_name]:
-                    correlation_matches.extend(cm.receive_match(m, rule_name))
+            # A rule can be referenced by its name or its id, each correlation rule receives a
+            # match only once.
+            received: set[int] = set()
+            for key in sorted(rule_keys(m.rule)):
+                for cm in self._correlation_map.get(key, []):
+                    if id(cm) not in received:
+                        received.add(id(cm))
+                        correlation_matches.extend(cm.receive_match(m, key))
 
         matches.extend(correlation_matches)
         return matches
