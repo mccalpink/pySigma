@@ -182,8 +182,9 @@ class MatchCompiler:
         case_sensitive: bool,
     ) -> str:
         if not value.contains_special():
-            # Plain string equality
-            plain = str(value)
+            # Plain string equality. str(value) must not be used here: it escapes literal
+            # wildcard characters again.
+            plain = value.to_plain_regex()
             if case_sensitive:
                 return f"(str(data.get({field_name!r}, '')) == {plain!r})"
             else:
@@ -219,7 +220,7 @@ class MatchCompiler:
         """Compile a keyword (value-only) expression that searches in raw log."""
         if isinstance(value, SigmaString):
             if not value.contains_special():
-                plain = str(value).lower()
+                plain = value.to_plain_regex().lower()
                 return f"({plain!r} in (raw or '').lower())"
             else:
                 regex_str = self._sigma_string_to_regex(value)
